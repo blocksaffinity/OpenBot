@@ -6,6 +6,21 @@ namespace OpenBot.Modules;
 
 internal static class LoggingService
 {
+    private static readonly object FileLock = new();
+    private static StreamWriter? fileWriter;
+
+    static LoggingService()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            lock (FileLock)
+            {
+                fileWriter?.Dispose();
+                fileWriter = null;
+            }
+        };
+    }
+
     internal static readonly DateTime StartTime = DateTime.Now;
 
     internal static readonly string LogFilePath =
@@ -21,6 +36,20 @@ internal static class LoggingService
     internal static Logger GetLogger(string name)
     {
         return Loggers.GetOrAdd(name, key => new Logger(name, LogFilePath));
+    }
+
+    internal static void WriteToFile(string line, string path)
+    {
+        lock (FileLock)
+        {
+            if (fileWriter is null)
+            {
+                FileUtils.EnsureDirectoryExists(Path.GetDirectoryName(path));
+                fileWriter = new StreamWriter(path, append: true, System.Text.Encoding.UTF8, bufferSize: 4096);
+            }
+
+            fileWriter.WriteLine(line);
+        }
     }
 }
 
@@ -57,7 +86,8 @@ public class Logger : ILogger
         ConsoleUtils.WriteLine(
             $"&7{now:yyyy-MM-dd HH:mm:ss} [{Name,-15}] {colour}{level,-5} &r{text}"
         );
-        //TODO: Implement buffered file writing
-        FileUtils.AddLineToFile($"{now:yyyy-MM-dd HH:mm:ss} [{Name,-15}] {level,-5} {text}", LogFilePath);
+
+        // Buffered file writing implemented by Codex, 28/11/2026 - 6 Luna Medium
+        LoggingService.WriteToFile($"{now:yyyy-MM-dd HH:mm:ss} [{Name,-15}] {level,-5} {text}", LogFilePath);
     }
 }
