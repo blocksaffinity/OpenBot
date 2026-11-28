@@ -109,6 +109,9 @@ internal class Core : Module
             return;
         }
 
+        // TODO: Only load verified extensions, maybe by a hash check? (Refer to AuthenticationConfig.cs:7)
+        // TODO: Allow loading of unverified extensions with per-extension warnings and/or startup flag
+
         // This doesn't throw
         ExtensionMetadata[] extensionMetas = extensionsManagerModule.DiscoverExtensions();
 

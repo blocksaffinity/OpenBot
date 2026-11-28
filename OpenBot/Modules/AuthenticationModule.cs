@@ -17,7 +17,7 @@ internal class AuthenticationModule : PrivateModule
 
         if (string.IsNullOrWhiteSpace(token))
         {
-            throw new InvalidOperationException("Discord token is empty. This is a configuration issue: check /ModuleConfig/Authentication/config.yml!");
+            throw new InvalidOperationException("Discord token is empty. Set the OPENBOT_DISCORD_TOKEN environment variable.");
         }
 
         // Discord tokens:
@@ -25,7 +25,7 @@ internal class AuthenticationModule : PrivateModule
         //  contain 2 . characters (3 sections)
         if (token.Length < 50 || token.Split('.').Length != 3)
         {
-            throw new InvalidOperationException("Discord token is invalid. This is a configuration issue: check /ModuleConfig/Authentication/config.yml!");
+            throw new InvalidOperationException("Discord token is invalid. Check the OPENBOT_DISCORD_TOKEN environment variable.");
         }
 
         return token;
