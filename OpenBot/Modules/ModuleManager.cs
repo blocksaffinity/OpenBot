@@ -32,7 +32,7 @@ internal sealed class ModuleManager : IModuleManager
 
         if (modules.ContainsKey(module.GetType()) || modules.ContainsValue(module))
         {
-            this.logger.Warn($"Module{module.Name} is already registered, skipping...");
+            this.logger.Warn($"Module {module.Name} is already registered, skipping...");
             return;
         }
 
