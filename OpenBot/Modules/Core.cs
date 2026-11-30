@@ -1,5 +1,4 @@
 using OpenBot.API;
-using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 using OpenBot.Events;
 
@@ -90,10 +89,9 @@ internal class Core : Module
             consoleCommandHandlerModule = new ConsoleCommandHandlerModule(cchContext);
             await moduleManager.Register(consoleCommandHandlerModule);
         }
-        catch
+        catch (Exception ex)
         {
-            // Don't include the exception itself, already been logged in moduleManager.Register()
-            this.Logger.Fatal("A module failed to register, startup aborted.");
+            this.Logger.Fatal($"A module failed to register, startup aborted: {ex}");
             return;
         }
 
@@ -131,7 +129,7 @@ internal class Core : Module
         // TODO: Implement a graceful shutdown
         // Note: running `stop` is graceful, CTRL C is not
 
-        await consoleCommandHandlerModule.CommandHandlerLoop();
+        await consoleCommandHandlerModule.CommandHandlerLoop(ext: extensionsManagerModule, mod: moduleManager);
 
         // Bot is now shutting down!
         events.RaiseBotStopping();

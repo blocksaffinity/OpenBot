@@ -30,6 +30,12 @@ internal sealed class ConfigurationModule : Module, IConfigurationModule
     {
         string botRootPath = API.OpenBot.GetRootDirectory();
 
+        if (moduleName.Equals(API.OpenBot.OpenBot_ModuleName))
+        {
+            // Special module, not actually a registered module, it gets the special <root>/config.yml path
+            return Path.GetFullPath(Path.Combine(botRootPath, "config.yml"));
+        }
+
         bool isModule = this.Context.Modules.GetOrNull_IncPrivate(moduleName) is Module;
 
         // make sure its a module and not an extension

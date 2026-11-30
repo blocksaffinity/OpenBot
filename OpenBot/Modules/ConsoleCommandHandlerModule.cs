@@ -2,7 +2,6 @@
 
 using System.Text;
 using OpenBot.API;
-using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 
 namespace OpenBot.Modules;
@@ -77,7 +76,7 @@ internal sealed class ConsoleCommandHandlerModule : Module
         }, ct);
     }
 
-    internal async Task CommandHandlerLoop(CancellationToken ct = default)
+    internal async Task CommandHandlerLoop(ExtensionsManagerModule ext, ModuleManager mod, CancellationToken ct = default)
     {
         // Replaced scary while(true) with cancellation-safe loop
         while (!ct.IsCancellationRequested)
@@ -94,10 +93,14 @@ internal sealed class ConsoleCommandHandlerModule : Module
             {
                 Console.Write(
 "\nOpenBot Console Commands:\n" + 
-"   - help            -> Displays this help menu\n" +
-"   - list modules    -> Lists all registered modules\n" +
-"   - list extensions -> Lists all registered extensions\n" +
-"   - stop            -> Shut down OpenBot\n\n"
+"   - help               -> Displays this help menu\n" +
+"   - list modules       -> Lists all registered modules\n" +
+"   - list extensions    -> Lists all registered extensions\n" +
+"   - reload extensions  -> Stops all extensions, re-discovers extension assemblies, and starts extensions back up again\n" +
+"   - restart extensions -> Restarts all extensions\n" + 
+"   - restart modules    -> Restarts all modules\n" +
+"   - restart            -> Restarts all modules, then reloads all extensions (including re-discovery from disk)\n" +
+"   - stop               -> Shut down OpenBot\n\n"
                 );
             }
             else if (consoleInput == "list extensions")
@@ -109,6 +112,23 @@ internal sealed class ConsoleCommandHandlerModule : Module
             {
                 Context.Modules.GetModules().ToList().ForEach(mod => Console.WriteLine($"{mod.Name,-15} [Status: {mod.Status}]"));
                 Console.WriteLine("");
+            }
+            else if (consoleInput == "reload extensions")
+            {
+                await ext.InitiateFullReloadAsync();
+            }
+            else if (consoleInput == "restart extensions")
+            {
+                await ext.InitiateFullRestartAsync();
+            }
+            else if (consoleInput == "restart modules")
+            {
+                await mod.InitiateFullRestartAsync();
+            }
+            else if (consoleInput == "restart")
+            {
+                await mod.InitiateFullRestartAsync();
+                await ext.InitiateFullReloadAsync();
             }
             else if (consoleInput == "stop")
             {

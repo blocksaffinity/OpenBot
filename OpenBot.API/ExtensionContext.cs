@@ -2,6 +2,7 @@ using OpenBot.API.Enums;
 using OpenBot.API.Events;
 using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
+using OpenBot.ConfigurationClasses;
 
 namespace OpenBot.API;
 
@@ -57,6 +58,12 @@ public sealed class ExtensionContext
     /// The instance of the IOpenBotEvents
     /// </summary>
     public IOpenBotEvents Events { get; }
+
+    /// <summary>
+    /// [0.2.0-beta]<br/>
+    /// OpenBot's main public configuration.
+    /// </summary>
+    public PublicConfig MainPublicConfig { get; }
 
     /// <summary>
     /// [0.1.0-beta]<br/>
@@ -123,5 +130,7 @@ public sealed class ExtensionContext
         Extensions = Modules.GetOrThrow<IExtensionsManagerModule>();
         DiscordModule = Modules.GetOrThrow<IDiscordModule>();
         ConfigurationModule = Modules.GetOrThrow<IConfigurationModule>();
+
+        MainPublicConfig = ConfigurationModule.GetConfig<PublicConfig>(OpenBot.OpenBot_ModuleName);
     }
 }

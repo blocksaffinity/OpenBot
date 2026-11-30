@@ -18,7 +18,20 @@ internal sealed class ModuleManager : IModuleManager
     }
 
     /// <summary>
-    /// 
+    /// [0.2.0-beta]<br/>
+    /// Stops all modules, and starts them back up again.
+    /// </summary>
+    internal async Task InitiateFullRestartAsync()
+    {
+        // 1. Stop all
+        await StopAllModulesAsync();
+
+        // 2. Start all
+        await StartAllModulesAsync();
+    }
+
+    /// <summary>
+    /// Registers the provided module.
     /// </summary>
     /// <typeparam name="T">The type of the desired module</typeparam>
     /// <param name="module">The module to register</param>
@@ -28,6 +41,11 @@ internal sealed class ModuleManager : IModuleManager
         if (module.Name.Length > 15)
         {
             throw new InvalidOperationException("Module names cannot be longer than 15 characters!");
+        }
+
+        if (module.Name.Equals(API.OpenBot.OpenBot_ModuleName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Module name {module.Name} is forbidden.");
         }
 
         if (modules.ContainsKey(module.GetType()) || modules.ContainsValue(module))

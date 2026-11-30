@@ -17,6 +17,38 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
     {
         this.events = events;
     }
+    
+    /// <summary>
+    /// [0.2.0-beta]<br/>
+    /// Stops all extensions, unregisters all extensions, discovers extensions again, registers extensions, and starts extensions again.
+    /// </summary>
+    internal async Task InitiateFullReloadAsync()
+    {
+        // 1. Stop all
+        await StopAllExtensionsAsync();
+
+        // 2. Unregister all
+        extensions.Clear();
+
+        // 3. Discover & register
+        await DiscoverAndTryLoadAllExtensionsAsync();
+
+        // 4. Start all
+        await StartAllExtensionsAsync();
+    }
+
+    /// <summary>
+    /// [0.2.0-beta]<br/>
+    /// Stops all extensions, and starts them back up again.
+    /// </summary>
+    internal async Task InitiateFullRestartAsync()
+    {
+        // 1. Stop all
+        await StopAllExtensionsAsync();
+
+        // 2. Start all
+        await StartAllExtensionsAsync();
+    }
 
     internal async Task DiscoverAndTryLoadAllExtensionsAsync()
     {
@@ -107,6 +139,11 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         if (extension.Name.Length > 15)
         {
             throw new InvalidOperationException("Extension names cannot be longer than 15 characters!");
+        }
+
+        if (extension.Name.Equals(API.OpenBot.OpenBot_ModuleName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Extension name {extension.Name} is forbidden.");
         }
 
         // Name taken validation
