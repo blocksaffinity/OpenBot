@@ -21,7 +21,8 @@ OpenBot is currently in development. Features and APIs may change as the project
 - [YamlDotNet](https://github.com/aaubry/YamlDotNet)
 
 ## Documentation
-Documentation is currently being worked on.
+Documentation for OpenBot and its API is available online at [blocksaffinity.com/OpenBot-Documentation](https://blocksaffinity.com/OpenBot-Documentation).
+> You may also view the source code for the documentation at [blocksaffinity/OpenBot-Documentation](https://github.com/blocksaffinity/OpenBot-Documentation).
 
 ## Contributing
 Suggestions, bug reports and contributions are welcome. If you have an idea for OpenBot or find an issue, feel free to open an issue on GitHub.
