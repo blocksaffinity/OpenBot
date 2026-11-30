@@ -18,10 +18,90 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         this.events = events;
     }
 
+    internal async Task DiscoverAndTryLoadAllExtensionsAsync()
+    {
+        // TODO: Only load verified extensions, maybe by a hash check? (Refer to AuthenticationConfig.cs:7)
+        // TODO: Allow loading of unverified extensions with per-extension warnings and/or startup flag
+
+        // This doesn't throw
+        ExtensionMetadata[] extensionMetas = this.DiscoverExtensions();
+
+        // Assembly loading stuff
+        foreach (ExtensionMetadata extensionMeta in extensionMetas)
+        {
+            if (extensionMeta is null)
+            {
+                // A log message has already been written [Apparently..?]
+                // Just skip this extension
+                continue;
+            }
+
+            string extensionName = extensionMeta.name ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(extensionName))
+            {
+                this.Logger.Warn($"Skipped loading (unknown extension): extension.json does not contain 'name'.");
+                continue;
+            }
+            try
+            {
+                string dllFile = extensionMeta.file ?? $"{extensionName}.dll";
+                string dllPath = Path.Combine(API.OpenBot.GetRootDirectory(), "Extensions", extensionName, dllFile);
+                Type[] types = this.LoadExtensionTypes(dllPath: dllPath);
+                Extension? extension = null;
+                Logger logger = LoggingService.GetLogger(extensionName);
+
+
+                foreach (Type type in types)
+                {
+                    ExtensionContext extensionContext = new(
+                        name    : extensionName,
+                        logger  : logger,
+                        modules : this.Context.Modules,
+                        meta    : extensionMeta,
+                        events  : events
+                    );
+                    try
+                    {
+                        object? instance = Activator.CreateInstance(type, extensionContext);
+
+                        if (instance is Extension validExtension)
+                        {
+                            extension = validExtension;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Exceptions can be thrown whilst constructing extensions or modules
+                        logger.Error($"Failed to construct extension {extensionName}, it will not be loaded. {ex}");
+                        continue;
+                    }
+                    
+                }
+                if (extension is not null)
+                {
+                    try
+                    {
+                        await this.Register(extension, extensionMeta);
+                    }
+                    catch
+                    {
+                        // Don't include the exception itself, already been logged in extensions.Register()
+                        this.Logger.Error($"Failed to register extension {extensionName}, it will not be available.");
+                        continue;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                this.Logger.Warn($"Failed to load extension {extensionName}: {ex}");
+            }
+        }
+    }
+
 
     private readonly string ExtensionsDirectory = Path.Combine(API.OpenBot.GetRootDirectory(), "Extensions");
 
-    internal async Task Register<T>(T extension, ExtensionMetadata metadata) where T : Extension
+    private async Task Register<T>(T extension, ExtensionMetadata metadata) where T : Extension
     {
         // Name length validation
         if (extension.Name.Length > 15)
@@ -112,7 +192,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         }
     }
 
-    internal ExtensionMetadata[] DiscoverExtensions()
+    private ExtensionMetadata[] DiscoverExtensions()
     {
         this.Logger.Debug($"Discovering extensions at {ExtensionsDirectory}...");
 
@@ -165,7 +245,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         return metas.ToArray();
     }
 
-    internal Type[] LoadExtensionTypes(string dllPath)
+    private Type[] LoadExtensionTypes(string dllPath)
     {
         // TODO: AssemblyLoadContext.Default is temporary!!
         System.Reflection.Assembly assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(dllPath);
