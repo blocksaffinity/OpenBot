@@ -6,7 +6,7 @@ namespace OpenBot.ConfigurationClasses;
 
 public class Public_General
 {
-    string Prefix = "$";
+    public string Prefix = "$";
 }
 
 public class Public_Advanced
@@ -18,6 +18,6 @@ public class Public_Advanced
 
 public sealed class PublicConfig
 {
-    Public_General General = new();
-    Public_Advanced Advanced = new();
+    public Public_General General;
+    public Public_Advanced Advanced = new();
 }
