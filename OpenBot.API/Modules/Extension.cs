@@ -58,7 +58,7 @@ public abstract class Extension
     }
 
     /// <summary>
-    /// Called upon the registration of the extension
+    /// Called upon the registration of the extension.
     /// </summary>
     protected virtual Task OnRegisterAsync()
     {
@@ -66,7 +66,7 @@ public abstract class Extension
     }
 
     /// <summary>
-    /// Called upon the start of the extension
+    /// Called upon the start of the extension.
     /// </summary>
     protected virtual Task OnStartAsync()
     {
@@ -74,7 +74,7 @@ public abstract class Extension
     }
 
     /// <summary>
-    /// Called upon the shutdown/stop of the extension
+    /// Called upon the shutdown/stop of the extension.
     /// </summary>
     protected virtual Task OnStopAsync()
     {
