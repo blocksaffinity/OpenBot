@@ -38,5 +38,4 @@ jobs:
         run: dotnet restore OpenBot.slnx
 
       - name: Build
-        # Removed -warnaserror flag -- hopefully this won't come back to bite me!
-        run: dotnet build OpenBot.slnx --configuration Release --no-restore #-warnaserror
+        run: dotnet build OpenBot.slnx --configuration Release --no-restore -warnaserror
