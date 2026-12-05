@@ -1,4 +1,4 @@
-namespace OpenBot.ConfigurationClasses;
+namespace OpenBot.API.ConfigurationClasses;
 
 // ONLY SET DEFAULT VALUES ON NON-REQUIRED ITEMS
 // OTHERWISE IT THROWS
@@ -18,6 +18,6 @@ public class Public_Advanced
 
 public sealed class PublicConfig
 {
-    public Public_General General;
+    public Public_General General = new();
     public Public_Advanced Advanced = new();
 }

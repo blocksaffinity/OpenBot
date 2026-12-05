@@ -2,7 +2,7 @@ using OpenBot.API.Enums;
 using OpenBot.API.Events;
 using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
-using OpenBot.ConfigurationClasses;
+using OpenBot.API.ConfigurationClasses;
 
 namespace OpenBot.API;
 
