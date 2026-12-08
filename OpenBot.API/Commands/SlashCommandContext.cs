@@ -10,12 +10,9 @@ public sealed class SlashCommandContext
     /// </summary>
     public ISlashCommandInteraction Interaction { get; }
 
-    private IReadOnlyCollection<SlashCommandParameter> _Parameters;
-
     public SlashCommandContext(ISlashCommandInteraction interaction, IReadOnlyCollection<SlashCommandParameter> parameters)
     {
         Interaction = interaction;
-        _Parameters = parameters;
     }
 
     #region Get Parameter Value or Null
