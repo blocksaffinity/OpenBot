@@ -55,15 +55,25 @@ public sealed class ExtensionContext
     
     /// <summary>
     /// [0.2.0-beta]<br/>
-    /// The instance of the IOpenBotEvents
+    /// The instance of the IOpenBotEvents.
     /// </summary>
     public IOpenBotEvents Events { get; }
+
+    /// <summary>
+    /// [0.3.0-beta]<br/>
+    /// The globally registered ISlashCommandsManagerModule module.
+    /// </summary>
+    public Modules.ISlashCommandsManagerModule CommandsModule { get; }
 
     /// <summary>
     /// [0.2.0-beta]<br/>
     /// OpenBot's main public configuration.
     /// </summary>
     public PublicConfig MainPublicConfig { get; }
+
+
+
+    #region Retrieval methods
 
     /// <summary>
     /// [0.1.0-beta]<br/>
@@ -111,6 +121,10 @@ public sealed class ExtensionContext
         return this.Extensions.GetOrThrow<T>().Status;
     }
 
+    #endregion
+
+
+
     public ExtensionContext(
         string name,
         ILogger logger,
@@ -130,6 +144,8 @@ public sealed class ExtensionContext
         Extensions = Modules.GetOrThrow<IExtensionsManagerModule>();
         DiscordModule = Modules.GetOrThrow<IDiscordModule>();
         ConfigurationModule = Modules.GetOrThrow<IConfigurationModule>();
+        CommandsModule = Modules.GetOrThrow<Modules.ISlashCommandsManagerModule>();
+        
 
         MainPublicConfig = ConfigurationModule.GetConfig<PublicConfig>(OpenBot.OpenBot_ModuleName);
     }

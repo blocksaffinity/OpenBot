@@ -1,7 +1,8 @@
 using OpenBot.API.Enums;
 using OpenBot.API.Extensions;
+using OpenBot.API.Modules;
 
-namespace OpenBot.API.Modules;
+namespace OpenBot.API.Extensions;
 
 /// <summary>
 /// Base class for an OpenBot extension

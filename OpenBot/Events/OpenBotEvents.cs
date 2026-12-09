@@ -1,4 +1,5 @@
 using OpenBot.API.Events;
+using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 
 namespace OpenBot.Events;

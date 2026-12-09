@@ -1,5 +1,3 @@
-using Discord;
-
 namespace OpenBot.API.Commands;
 
 public sealed class SlashCommand

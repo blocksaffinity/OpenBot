@@ -1,4 +1,5 @@
 using OpenBot.API.Enums;
+using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 
 namespace OpenBot.API.Events;
