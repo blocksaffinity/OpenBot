@@ -3,7 +3,7 @@ using OpenBot.ConfigurationClasses.ModuleConfig;
 
 namespace OpenBot.Modules;
 
-internal class AuthenticationModule : PrivateModule
+internal sealed class AuthenticationModule : PrivateModule
 {
     internal AuthenticationModule(ModuleContext context) : base(context)
     {
