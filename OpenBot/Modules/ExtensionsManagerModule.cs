@@ -68,6 +68,13 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                 continue;
             }
 
+            // API version validation
+            if (extensionMeta.apiVersion != APIDetails.ApiVersion.ToString())
+            {
+                this.Logger.Warn($"Extension {extensionMeta.name} ({extensionMeta.file}) is compiled for a different API version than OpenBot, skipping...");
+                return;
+            }
+
             string extensionName = extensionMeta.name ?? string.Empty;
             if (string.IsNullOrWhiteSpace(extensionName))
             {
@@ -152,13 +159,6 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
             || extensions.ContainsValue(extension))
         {
             this.Logger.Warn($"Extension {extension.Name} is already registered, skipping...");
-            return;
-        }
-
-        // API version validation
-        if (metadata.apiVersion != APIDetails.ApiVersion.ToString())
-        {
-            this.Logger.Warn($"Extension {extension.Name} is compiled for a different API version than OpenBot, skipping...");
             return;
         }
 
