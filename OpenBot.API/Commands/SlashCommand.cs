@@ -31,7 +31,7 @@ public sealed class SlashCommand
     
     public SlashCommand(string name, string description, Func<SlashCommandContext, Task> handler, IReadOnlyCollection<SlashCommandParameter>? parameters = null)
     {
-        Name = name;
+        Name = name.ToLower();
         Description = description;
         Handler = handler;
         Parameters = parameters ?? [];
