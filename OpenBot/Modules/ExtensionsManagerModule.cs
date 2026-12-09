@@ -72,7 +72,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
             if (extensionMeta.apiVersion != APIDetails.ApiVersion.ToString())
             {
                 this.Logger.Warn($"Extension {extensionMeta.name} ({extensionMeta.file}) is compiled for a different API version than OpenBot, skipping...");
-                return;
+                continue;
             }
 
             string extensionName = extensionMeta.name ?? string.Empty;
