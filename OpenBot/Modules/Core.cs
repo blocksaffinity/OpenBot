@@ -142,11 +142,20 @@ internal class Core : Module
         // TODO: Implement a graceful shutdown
         // Note: running `stop` is graceful, CTRL C is not
 
-        await consoleCommandHandlerModule.CommandHandlerLoop(ext: extensionsManagerModule, mod: moduleManager);
-
-        // Bot is now shutting down!
-        events.RaiseBotStopping();
-        await extensionsManagerModule.StopAllExtensionsAsync();
-        await moduleManager.StopAllModulesAsync();
+        try
+        {
+            await consoleCommandHandlerModule.CommandHandlerLoop(ext: extensionsManagerModule, mod: moduleManager);
+        }
+        catch
+        {
+            throw;
+        }
+        finally
+        {
+            // Bot is now shutting down!
+            events.RaiseBotStopping();
+            await extensionsManagerModule.StopAllExtensionsAsync();
+            await moduleManager.StopAllModulesAsync();
+        }
     }
 }
