@@ -63,7 +63,18 @@ public sealed class ExtensionContext
     /// [0.3.0-beta]<br/>
     /// The globally registered ISlashCommandsManagerModule module.
     /// </summary>
-    public Modules.ISlashCommandsManagerModule CommandsModule { get; }
+    public ISlashCommandsManagerModule SlashCommandsModule { get; }
+
+    /// <summary>
+    /// [0.3.0-beta]<br/>
+    /// The Extension's SlashCommandManager interface used to register commands.
+    /// </summary>
+    public ISlashCommandsManager SlashCommandsManager { get; }
+
+    // Assigned by Extension's base constructor once the extension instance exists.
+    // The slash command manager is created earlier, while the extension constructor
+    // still needs this context.
+    public Extension? Extension { get; internal set; }
 
     /// <summary>
     /// [0.2.0-beta]<br/>
@@ -130,6 +141,7 @@ public sealed class ExtensionContext
         ILogger logger,
         IModuleManager modules,
         ExtensionMetadata meta,
+        Func<ExtensionContext, ISlashCommandsManager> slashCommandsManagerFactory,
         IOpenBotEvents events)
     {
         Name = name;
@@ -144,7 +156,8 @@ public sealed class ExtensionContext
         Extensions = Modules.GetOrThrow<IExtensionsManagerModule>();
         DiscordModule = Modules.GetOrThrow<IDiscordModule>();
         ConfigurationModule = Modules.GetOrThrow<IConfigurationModule>();
-        CommandsModule = Modules.GetOrThrow<Modules.ISlashCommandsManagerModule>();
+        SlashCommandsModule = Modules.GetOrThrow<ISlashCommandsManagerModule>();
+        SlashCommandsManager = slashCommandsManagerFactory(this);
         
 
         MainPublicConfig = ConfigurationModule.GetConfig<PublicConfig>(OpenBot.OpenBot_ModuleName);

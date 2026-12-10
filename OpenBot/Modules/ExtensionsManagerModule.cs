@@ -5,6 +5,7 @@ using OpenBot.API.Enums;
 using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 using OpenBot.Events;
+using OpenBot.Extensions;
 using OpenBot.Utils;
 
 namespace OpenBot.Modules;
@@ -93,11 +94,12 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                 foreach (Type type in types)
                 {
                     ExtensionContext extensionContext = new(
-                        name    : extensionName,
-                        logger  : logger,
+                        name : extensionName,
+                        logger : logger,
                         modules : this.Context.Modules,
-                        meta    : extensionMeta,
-                        events  : events
+                        meta : extensionMeta,
+                        slashCommandsManagerFactory: context => new SlashCommandsManager(context),
+                        events : events
                     );
                     try
                     {

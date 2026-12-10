@@ -24,12 +24,14 @@ internal class Core : Module
         ModuleContext configContext;
         ModuleContext authContext;
         ModuleContext discordContext;
+        ModuleContext slashCommandsContext;
         ModuleContext extensionsContext;
         ModuleContext cchContext;
 
         ConfigurationModule configurationModule;
         AuthenticationModule authenticationModule;
         DiscordModule discordModule;
+        SlashCommandsManagerModule slashCommandsManagerModule;
         ExtensionsManagerModule extensionsManagerModule;
         ConsoleCommandHandlerModule consoleCommandHandlerModule;
         
@@ -68,7 +70,18 @@ internal class Core : Module
             await moduleManager.Register(discordModule);
 
 
-            // #4 Extensions module
+            // #4 Slash command manager module
+            slashCommandsContext = new ModuleContext(
+                "SlashCommands",
+                LoggingService.GetLogger("SlashCommands"),
+                moduleManager,
+                events
+            );
+            slashCommandsManagerModule = new SlashCommandsManagerModule(slashCommandsContext);
+            await moduleManager.Register(slashCommandsManagerModule);
+
+
+            // #5 Extensions module
             extensionsContext = new ModuleContext(
                 "Extensions",
                 LoggingService.GetLogger("Extensions"),
@@ -79,7 +92,7 @@ internal class Core : Module
             await moduleManager.Register(extensionsManagerModule);
 
 
-            // #5 ConsoleCommandHandler module
+            // #6 ConsoleCommandHandler module
             cchContext = new ModuleContext(
                 "CCommandHandler",
                 LoggingService.GetLogger("CCommandHandler"),

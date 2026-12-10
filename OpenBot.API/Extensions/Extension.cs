@@ -34,6 +34,7 @@ public abstract class Extension
     protected Extension(ExtensionContext context)
     {
         Context = context;
+        context.Extension = this;
         Name = context.Name;
         Logger = context.Logger;
         Metadata = context.Metadata;
