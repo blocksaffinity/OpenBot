@@ -32,7 +32,7 @@ internal class SlashCommandsManager : ISlashCommandsManager
         if (!_SlashCommandsManagerModule.RegisterCommand(command, AssociatedExtension))
             throw new Exception($"Failed to register command /{command.Name} for extension {AssociatedExtension.Name}.");
         _RegisteredCommands.Add(command);
-        AssociatedExtension.Logger.Info($"Registered command /{command.Name} with extension {AssociatedExtension.Name}.");
+        //AssociatedExtension.Logger.Info($"Registered command /{command.Name} with extension {AssociatedExtension.Name}.");
     }
 
     public void UnregisterCommand(SlashCommand command)
