@@ -9,10 +9,14 @@ public sealed class SlashCommandContext
     /// The command interaction.
     /// </summary>
     public ISlashCommandInteraction Interaction { get; }
+    public IUser User => Interaction.User;
+    public ulong? GuildId => Interaction.GuildId;
+    public IReadOnlyCollection<SlashCommandParameter> Parameters { get; }
 
     public SlashCommandContext(ISlashCommandInteraction interaction, IReadOnlyCollection<SlashCommandParameter> parameters)
     {
         Interaction = interaction;
+        Parameters = parameters;
     }
 
     #region Get Parameter Value or Null

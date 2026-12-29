@@ -1,131 +1,72 @@
-using Newtonsoft.Json;
+using System.Globalization;
 
 namespace OpenBot.API;
 
-//[JsonConverter(typeof(SemanticVersionJsonConverter))]
-public sealed class SemanticVersion
+/// <summary>A SemVer 2.0.0 version with precedence comparison.</summary>
+public sealed class SemanticVersion : IComparable<SemanticVersion>, IEquatable<SemanticVersion>
 {
-    public static SemanticVersion ParseFromString(string version)
-    {
-        return new SemanticVersion(version);
-    }
-
-
-    /// <summary>
-    /// The major version
-    /// </summary>
+    public static SemanticVersion ParseFromString(string version) => new(version);
     public uint Major { get; }
-
-    /// <summary>
-    /// The minor version
-    /// </summary>
     public uint Minor { get; }
-
-    /// <summary>
-    /// The patch version
-    /// </summary>
     public uint Patch { get; }
+    /// <summary>Prerelease suffix including its leading hyphen, or empty for a stable version.</summary>
+    public string Label { get; }
 
-    /// <summary>
-    /// The release / version label (e.g. -beta)
-    /// </summary>
-    public string Label { get; } = string.Empty;
-
-    // I hope this is not jank
-
-    /// <summary>
-    /// Initialise a new Version
-    /// </summary>
     public SemanticVersion(uint major, uint minor, uint patch, string? label = null)
     {
-        Major = major;
-        Minor = minor;
-        Patch = patch;
-        Label = label ?? string.Empty;
+        Major = major; Minor = minor; Patch = patch;
+        Label = string.IsNullOrEmpty(label) ? string.Empty : label[0] == '-' ? label : $"-{label}";
+        if (Label.Length > 0 && !IsValidPrerelease(Label[1..]))
+            throw new ArgumentException("Invalid semantic version prerelease label.", nameof(label));
     }
 
     public SemanticVersion(string version)
     {
-        string[] split = version.Split('.', '-');
-
-        if (split.Length != 3 && split.Length != 4)
-        {
-            throw new ArgumentException($"String version of SemanticVesion() must follow the format 'x.y.z' or x.y.z-abc' where x, y and z are uint: got {version}.");
-        }
-
-        try
-        {
-            Major = Convert.ToUInt32(split[0]);
-            Minor = Convert.ToUInt32(split[1]);
-            Patch = Convert.ToUInt32(split[2]);
-        }
-        catch (FormatException)
-        {
-            throw new ArgumentException($"String version of SemanticVersion() must have its major, minor and patch releases as uint, got {version}.");
-        }
-
-        if (split.Length == 4)
-        {
-            Label = split[3];
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(version);
+        string coreAndPre = version.Trim();
+        int plus = coreAndPre.IndexOf('+');
+        if (plus >= 0) coreAndPre = coreAndPre[..plus]; // Build metadata does not affect precedence.
+        int dash = coreAndPre.IndexOf('-');
+        string[] core = (dash < 0 ? coreAndPre : coreAndPre[..dash]).Split('.');
+        if (core.Length != 3 || !uint.TryParse(core[0], NumberStyles.None, CultureInfo.InvariantCulture, out uint major)
+            || !uint.TryParse(core[1], NumberStyles.None, CultureInfo.InvariantCulture, out uint minor)
+            || !uint.TryParse(core[2], NumberStyles.None, CultureInfo.InvariantCulture, out uint patch)
+            || (core.Any(part => part.Length > 1 && part[0] == '0')))
+            throw new ArgumentException($"Invalid semantic version '{version}'. Expected major.minor.patch with optional prerelease/build metadata.", nameof(version));
+        Major = major; Minor = minor; Patch = patch;
+        Label = dash < 0 ? string.Empty : coreAndPre[dash..];
+        if (Label.Length > 0 && !IsValidPrerelease(Label[1..]))
+            throw new ArgumentException($"Invalid semantic version prerelease in '{version}'.", nameof(version));
     }
 
-    public override string ToString()
+    private static bool IsValidPrerelease(string value) => value.Length > 0 && value.Split('.').All(id =>
+        id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+        && !(id.Length > 1 && id[0] == '0' && id.All(char.IsAsciiDigit)));
+
+    public int CompareTo(SemanticVersion? other)
     {
-        return $"{Major}.{Minor}.{Patch}{Label}";
+        if (other is null) return 1;
+        int cmp = Major.CompareTo(other.Major); if (cmp != 0) return cmp;
+        cmp = Minor.CompareTo(other.Minor); if (cmp != 0) return cmp;
+        cmp = Patch.CompareTo(other.Patch); if (cmp != 0) return cmp;
+        if (Label.Length == 0 || other.Label.Length == 0)
+            return Label.Length == other.Label.Length ? 0 : Label.Length == 0 ? 1 : -1;
+        string[] left = Label[1..].Split('.'), right = other.Label[1..].Split('.');
+        for (int i = 0; i < Math.Min(left.Length, right.Length); i++)
+        {
+            bool ln = uint.TryParse(left[i], out uint li), rn = uint.TryParse(right[i], out uint ri);
+            cmp = ln && rn ? li.CompareTo(ri) : ln ? -1 : rn ? 1 : string.CompareOrdinal(left[i], right[i]);
+            if (cmp != 0) return cmp;
+        }
+        return left.Length.CompareTo(right.Length);
     }
+
+    public bool Equals(SemanticVersion? other) => other is not null && CompareTo(other) == 0;
+    public override bool Equals(object? obj) => obj is SemanticVersion other && Equals(other);
+    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, Label);
+    public static bool operator <(SemanticVersion left, SemanticVersion right) => left.CompareTo(right) < 0;
+    public static bool operator >(SemanticVersion left, SemanticVersion right) => left.CompareTo(right) > 0;
+    public static bool operator <=(SemanticVersion left, SemanticVersion right) => left.CompareTo(right) <= 0;
+    public static bool operator >=(SemanticVersion left, SemanticVersion right) => left.CompareTo(right) >= 0;
+    public override string ToString() => $"{Major}.{Minor}.{Patch}{Label}";
 }
-
-
-
-
-
-
-
-// public sealed class SemanticVersionJsonConverter : JsonConverter<SemanticVersion>
-// {
-//     public override SemanticVersion? ReadJson(
-//         JsonReader reader,
-//         Type objectType,
-//         SemanticVersion? existingValue,
-//         bool hasExistingValue,
-//         JsonSerializer serializer)
-//     {
-//         if (reader.TokenType == JsonToken.Null)
-//         {
-//             return null;
-//         }
-
-//         if (reader.TokenType != JsonToken.String || reader.Value is not string version)
-//         {
-//             throw new JsonSerializationException("SemanticVersion must be represented by a JSON string.");
-//         }
-
-//         try
-//         {
-//             return new SemanticVersion(version);
-//         }
-//         catch (ArgumentException ex)
-//         {
-//             throw new JsonSerializationException($"Invalid SemanticVersion value: {version}", ex);
-//         }
-//         catch (OverflowException ex)
-//         {
-//             throw new JsonSerializationException($"Invalid SemanticVersion value: {version}", ex);
-//         }
-//     }
-
-//     public override void WriteJson(JsonWriter writer, SemanticVersion? value, JsonSerializer serializer)
-//     {
-//         if (value is null)
-//         {
-//             writer.WriteNull();
-//             return;
-//         }
-
-//         string label = string.IsNullOrEmpty(value.Label) || value.Label.StartsWith('-')
-//             ? value.Label
-//             : $"-{value.Label}";
-//         writer.WriteValue($"{value.Major}.{value.Minor}.{value.Patch}{label}");
-//     }
-// }

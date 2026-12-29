@@ -15,7 +15,7 @@ internal class Core : Module
         this.events = events;
     }
 
-    internal async Task RunAsync()
+    internal async Task RunAsync(CancellationToken cancellationToken = default)
     {
         this.Logger.Info("Hello and welcome to OpenBot!");
 
@@ -105,7 +105,7 @@ internal class Core : Module
         catch (Exception ex)
         {
             this.Logger.Fatal($"A module failed to register, startup aborted: {ex}");
-            return;
+            throw new InvalidOperationException("A module failed to register; startup aborted.");
         }
 
         try
@@ -117,7 +117,9 @@ internal class Core : Module
         {
             // Don't include the exception itself, already been logged in moduleManager.StartAllModulesAsync()
             this.Logger.Fatal("A module failed to start, startup aborted.");
-            return;
+            events.RaiseBotStopping();
+            await moduleManager.StopAllModulesAsync();
+            throw new InvalidOperationException("A module failed to start; startup aborted.");
         }
 
         await extensionsManagerModule.DiscoverAndTryLoadAllExtensionsAsync();
@@ -139,16 +141,9 @@ internal class Core : Module
         events.RaiseBotStarted();
 
 
-        // TODO: Implement a graceful shutdown
-        // Note: running `stop` is graceful, CTRL C is not
-
         try
         {
-            await consoleCommandHandlerModule.CommandHandlerLoop(ext: extensionsManagerModule, mod: moduleManager);
-        }
-        catch
-        {
-            throw;
+            await consoleCommandHandlerModule.CommandHandlerLoop(extensionsManagerModule, moduleManager, cancellationToken);
         }
         finally
         {

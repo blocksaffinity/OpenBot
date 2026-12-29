@@ -13,6 +13,7 @@ internal sealed class SlashCommandsManagerModule : Module, ISlashCommandsManager
 {
     private static readonly Regex CommandNamePattern = new("^[a-z0-9_-]{1,32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private readonly Dictionary<SlashCommand, Extension> _registeredCommands = [];
+    private readonly Dictionary<(string Command, ulong UserId), DateTimeOffset> _lastUses = [];
     private readonly object _commandsLock = new();
     private readonly SemaphoreSlim _syncLock = new(1, 1);
     private readonly TaskCompletionSource<bool> _clientReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -173,7 +174,18 @@ internal sealed class SlashCommandsManagerModule : Module, ISlashCommandsManager
                 return;
             }
 
-            await command.Handler(new SlashCommandContext(slashInteraction, command.Parameters));
+            var commandContext = new SlashCommandContext(slashInteraction, command.Parameters);
+            if (command.AuthorizationCheck is not null && !await command.AuthorizationCheck(commandContext))
+            {
+                await slashInteraction.RespondAsync("You do not have permission to use this command.", ephemeral: true);
+                return;
+            }
+            if (IsOnCooldown(command, slashInteraction.User.Id, out TimeSpan remaining))
+            {
+                await slashInteraction.RespondAsync($"Try this command again in {Math.Ceiling(remaining.TotalSeconds)} seconds.", ephemeral: true);
+                return;
+            }
+            await command.Handler(commandContext);
             if (!slashInteraction.HasResponded)
                 await slashInteraction.RespondAsync("The command finished without sending a response.", ephemeral: true);
         }
@@ -191,6 +203,37 @@ internal sealed class SlashCommandsManagerModule : Module, ISlashCommandsManager
                 Logger.Error($"Could not send the error response for slash command /{commandName}: {responseException}");
             }
         }
+    }
+
+    private bool IsOnCooldown(SlashCommand command, ulong userId, out TimeSpan remaining)
+    {
+        remaining = TimeSpan.Zero;
+        if (command.UserCooldown == TimeSpan.Zero) return false;
+        lock (_commandsLock)
+        {
+            var key = (command.Name, userId);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            if (_lastUses.TryGetValue(key, out DateTimeOffset lastUse))
+            {
+                remaining = command.UserCooldown - (now - lastUse);
+                if (remaining > TimeSpan.Zero) return true;
+            }
+            _lastUses[key] = now;
+            return false;
+        }
+    }
+
+    internal void UnregisterCommandsForOwner(Extension owner)
+    {
+        lock (_commandsLock)
+        {
+            foreach (SlashCommand command in _registeredCommands.Where(pair => ReferenceEquals(pair.Value, owner)).Select(pair => pair.Key).ToArray())
+            {
+                _registeredCommands.Remove(command);
+                _lastUses.Keys.Where(key => key.Command.Equals(command.Name, StringComparison.OrdinalIgnoreCase)).ToList().ForEach(key => _lastUses.Remove(key));
+            }
+        }
+        if (_commandsPublished) QueueSynchronization();
     }
 
     private static SlashCommandProperties ToDiscordProperties(SlashCommand command)

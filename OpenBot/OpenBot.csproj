@@ -5,7 +5,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.3.0-beta</Version>
+    <Version>1.0.0</Version>
     <Authors>blocksaffinity</Authors>
     <Product>OpenBot</Product>
     <Description>OpenBot - The revolutionary open-source Discord bot framework.</Description>
@@ -14,11 +14,18 @@
 
   <ItemGroup>
     <PackageReference Include="Discord.Net" Version="3.20.2" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\OpenBot.API\OpenBot.API.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>OpenBot.SmokeTests</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>

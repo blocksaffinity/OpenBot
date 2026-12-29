@@ -6,18 +6,20 @@ namespace OpenBot.API.ConfigurationClasses;
 
 public class Public_General
 {
-    public string Prefix = "$";
+    public string Prefix { get; set; } = "$";
 }
 
 public class Public_Advanced
 {
-    // TODO: Implement this!
-    //bool AllowUnofficialExtensions = false;
+    /// <summary>Allows extensions that do not declare an API version. Extensions execute with the host process permissions.</summary>
+    public bool AllowUnversionedExtensions { get; set; } = false;
+    /// <summary>Rejects extension assemblies without a valid signature from a key installed under TrustedExtensionKeys.</summary>
+    public bool RequireSignedExtensions { get; set; } = false;
 }
 
 
 public sealed class PublicConfig
 {
-    public Public_General General = new();
-    public Public_Advanced Advanced = new();
+    public Public_General General { get; set; } = new();
+    public Public_Advanced Advanced { get; set; } = new();
 }

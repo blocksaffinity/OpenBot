@@ -13,11 +13,13 @@ internal sealed class AuthenticationModule : PrivateModule
     {
         AuthenticationConfig config = this.GetConfig<AuthenticationConfig>();
 
-        string token = config.BotToken;
+        string token = Environment.GetEnvironmentVariable("OPENBOT_DISCORD_TOKEN") is { Length: > 0 } environmentToken
+            ? environmentToken
+            : config.BotToken;
 
         if (string.IsNullOrWhiteSpace(token))
         {
-            throw new InvalidOperationException("Discord token is empty. Set the OPENBOT_DISCORD_TOKEN environment variable.");
+            throw new InvalidOperationException("Discord token is empty. Set BotToken in ModuleConfig/Authentication/config.yml or set OPENBOT_DISCORD_TOKEN.");
         }
 
         // Discord tokens:
@@ -25,7 +27,7 @@ internal sealed class AuthenticationModule : PrivateModule
         //  contain 2 . characters (3 sections)
         if (token.Length < 50 || token.Split('.').Length != 3)
         {
-            throw new InvalidOperationException("Discord token is invalid. Check the OPENBOT_DISCORD_TOKEN environment variable.");
+            throw new InvalidOperationException("Discord token is invalid. Check BotToken in ModuleConfig/Authentication/config.yml or OPENBOT_DISCORD_TOKEN.");
         }
 
         return token;

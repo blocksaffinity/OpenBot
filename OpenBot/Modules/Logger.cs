@@ -23,8 +23,22 @@ internal static class LoggingService
 
     internal static readonly DateTime StartTime = DateTime.Now;
 
-    internal static readonly string LogFilePath =
-        Path.Combine(API.OpenBot.GetRootDirectory(), "logs", $"{StartTime:yyyy-MM-dd_HH-mm-ss}.log");
+    internal static readonly string LogFilePath = CreateLogFilePath();
+
+    private static string CreateLogFilePath()
+    {
+        string directory = Path.Combine(API.OpenBot.GetRootDirectory(), "logs");
+        Directory.CreateDirectory(directory);
+        FileInfo[] oldLogs = new DirectoryInfo(directory).GetFiles("*.log*")
+            .OrderByDescending(file => file.LastWriteTimeUtc).Skip(20).ToArray();
+        foreach (FileInfo file in oldLogs)
+        {
+            try { file.Delete(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return Path.Combine(directory, $"{StartTime:yyyy-MM-dd_HH-mm-ss-fffffff}.log");
+    }
 
     internal static readonly ConcurrentDictionary<string, Logger> Loggers = [];
 
@@ -42,13 +56,31 @@ internal static class LoggingService
     {
         lock (FileLock)
         {
+            const long maxLogBytes = 8 * 1024 * 1024;
+            if (fileWriter is not null && File.Exists(path) && new FileInfo(path).Length >= maxLogBytes)
+            {
+                fileWriter.Dispose();
+                fileWriter = null;
+                File.Move(path, path + ".1", overwrite: true);
+            }
             if (fileWriter is null)
             {
                 FileUtils.EnsureDirectoryExists(Path.GetDirectoryName(path));
-                fileWriter = new StreamWriter(path, append: true, System.Text.Encoding.UTF8, bufferSize: 4096);
+                fileWriter = new StreamWriter(path, append: true, new System.Text.UTF8Encoding(false), bufferSize: 4096);
             }
 
             fileWriter.WriteLine(line);
+            fileWriter.Flush();
+        }
+    }
+
+    internal static void Flush()
+    {
+        lock (FileLock)
+        {
+            fileWriter?.Flush();
+            fileWriter?.Dispose();
+            fileWriter = null;
         }
     }
 }

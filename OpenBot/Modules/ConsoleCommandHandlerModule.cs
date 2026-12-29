@@ -11,13 +11,20 @@ internal sealed class ConsoleCommandHandlerModule : Module
     private readonly object _consoleLock = new();
     private readonly StringBuilder _currentInput = new();
     private readonly TextWriter _originalOut;
+    private readonly bool _ownsConsoleOut;
+    private readonly TextWriter? _pinnedOut;
     private string _currentPrompt = "$ ";
     private bool _isReadingInput;
 
     internal ConsoleCommandHandlerModule(ModuleContext ctx) : base(ctx)
     {
         _originalOut = Console.Out;
-        Console.SetOut(new PinnedPromptTextWriter(this, _originalOut));
+        _ownsConsoleOut = !Console.IsOutputRedirected && !Console.IsInputRedirected;
+        if (_ownsConsoleOut)
+        {
+            _pinnedOut = new PinnedPromptTextWriter(this, _originalOut);
+            Console.SetOut(_pinnedOut);
+        }
     }
 
     /// <summary>
@@ -78,6 +85,12 @@ internal sealed class ConsoleCommandHandlerModule : Module
 
     internal async Task CommandHandlerLoop(ExtensionsManagerModule ext, ModuleManager mod, CancellationToken ct = default)
     {
+        if (Console.IsInputRedirected || Console.IsOutputRedirected)
+        {
+            Logger.Info("Running without an interactive console; press Ctrl+C or stop the host to shut down.");
+            await Task.Delay(Timeout.Infinite, ct);
+            return;
+        }
         // Replaced scary while(true) with cancellation-safe loop
         while (!ct.IsCancellationRequested)
         {
@@ -96,6 +109,8 @@ internal sealed class ConsoleCommandHandlerModule : Module
 "   - help               -> Displays this help menu\n" +
 "   - list modules       -> Lists all registered modules\n" +
 "   - list extensions    -> Lists all registered extensions\n" +
+"   - health             -> Runs registered health checks\n" +
+"   - metrics            -> Displays OpenBot counters and gauges\n" +
 "   - reload extensions  -> Stops all extensions, re-discovers extension assemblies, and starts extensions back up again\n" +
 "   - restart extensions -> Restarts all extensions\n" + 
 "   - restart modules    -> Restarts all modules\n" +
@@ -112,6 +127,25 @@ internal sealed class ConsoleCommandHandlerModule : Module
             {
                 Context.Modules.GetModules().ToList().ForEach(mod => Console.WriteLine($"{mod.Name,-15} [Status: {mod.Status}]"));
                 Console.WriteLine("");
+            }
+            else if (consoleInput == "health")
+            {
+                foreach (var check in DiagnosticsRegistry.Instance.GetChecks())
+                {
+                    try
+                    {
+                        var result = await check.CheckAsync(ct);
+                        Console.WriteLine($"{result.Status,-10} {result.Name}: {result.Description ?? "No details"}");
+                    }
+                    catch (Exception ex) { Console.WriteLine($"UNHEALTHY {check.Name}: {ex.Message}"); }
+                }
+                if (DiagnosticsRegistry.Instance.GetChecks().Count == 0) Console.WriteLine("No health checks are registered.");
+            }
+            else if (consoleInput == "metrics")
+            {
+                foreach (var metric in DiagnosticsRegistry.Instance.Snapshot().OrderBy(item => item.Key))
+                    Console.WriteLine($"{metric.Key} {metric.Value}");
+                if (DiagnosticsRegistry.Instance.Snapshot().Count == 0) Console.WriteLine("No metrics are recorded.");
             }
             else if (consoleInput == "reload extensions")
             {
@@ -141,6 +175,13 @@ internal sealed class ConsoleCommandHandlerModule : Module
                 Console.ForegroundColor = ConsoleColor.White;
             }
         }
+    }
+
+    protected override Task OnStopAsync()
+    {
+        if (_ownsConsoleOut && ReferenceEquals(Console.Out, _pinnedOut))
+            Console.SetOut(_originalOut);
+        return Task.CompletedTask;
     }
 
     /// <summary>

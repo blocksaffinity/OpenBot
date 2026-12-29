@@ -9,17 +9,16 @@ public static class OpenBot
     /// <returns>The absolute path to the root directory of the bot</returns>
     public static string GetRootDirectory()
     {
-        string path = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "blocksaffinity",
-            "OpenBot"
-        );
-
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            throw new DirectoryNotFoundException("Failed to get local application folder directory.");
-        }
-
+        string? overridePath = Environment.GetEnvironmentVariable("OPENBOT_HOME");
+        string basePath = !string.IsNullOrWhiteSpace(overridePath)
+            ? overridePath
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(basePath))
+            throw new DirectoryNotFoundException("Could not resolve the OpenBot data directory. Set OPENBOT_HOME.");
+        string path = !string.IsNullOrWhiteSpace(overridePath)
+            ? Path.GetFullPath(basePath)
+            : Path.Combine(basePath, "blocksaffinity", "OpenBot");
+        Directory.CreateDirectory(path);
         return path;
     }
 

@@ -1,4 +1,4 @@
-using System.Runtime.Loader;
+using System.Security.Cryptography;
 using Newtonsoft.Json;
 using OpenBot.API;
 using OpenBot.API.Enums;
@@ -13,6 +13,8 @@ namespace OpenBot.Modules;
 internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 {
     private Dictionary<Type, Extension> extensions = [];
+    private readonly object _extensionsLock = new();
+    private readonly Dictionary<Type, ExtensionLoadContext> loadContexts = [];
     private readonly OpenBotEvents events;
     internal ExtensionsManagerModule(ModuleContext context, OpenBotEvents events) : base(context)
     {
@@ -28,8 +30,19 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         // 1. Stop all
         await StopAllExtensionsAsync();
 
+        IConfigurationModule? configuration = Context.Modules.GetOrNull<IConfigurationModule>();
+        foreach (Extension extension in GetExtensions())
+        {
+            configuration?.ClearConfig(extension.Name);
+            extension.Context.ClearHealthChecks();
+        }
+        UnregisterAllExtensionCommands();
+        foreach (ExtensionLoadContext loadContext in loadContexts.Values)
+            loadContext.Unload();
+        loadContexts.Clear();
+
         // 2. Unregister all
-        extensions.Clear();
+        lock (_extensionsLock) extensions.Clear();
 
         // 3. Discover & register
         await DiscoverAndTryLoadAllExtensionsAsync();
@@ -53,9 +66,6 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 
     internal async Task DiscoverAndTryLoadAllExtensionsAsync()
     {
-        // TODO: Only load verified extensions, maybe by a hash check? (Refer to AuthenticationConfig.cs:7)
-        // TODO: Allow loading of unverified extensions with per-extension warnings and/or startup flag
-
         // This doesn't throw
         ExtensionMetadata[] extensionMetas = this.DiscoverExtensions();
 
@@ -70,27 +80,38 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
             }
 
             // API version validation
-            if (extensionMeta.apiVersion != APIDetails.ApiVersion.ToString())
+            if (!IsApiCompatible(extensionMeta))
             {
-                this.Logger.Warn($"Extension {extensionMeta.name} ({extensionMeta.file}) is compiled for a different API version than OpenBot, skipping...");
+                this.Logger.Warn($"Extension {extensionMeta.name} ({extensionMeta.file}) does not declare an API compatibility range that includes {APIDetails.ApiVersion}; skipping...");
                 continue;
             }
 
             string extensionName = extensionMeta.name ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(extensionName))
+            if (!IsValidExtensionName(extensionName))
             {
-                this.Logger.Warn($"Skipped loading (unknown extension): extension.json does not contain 'name'.");
+                this.Logger.Warn($"Skipped loading extension with invalid or missing name '{extensionName}'.");
                 continue;
             }
+            ExtensionLoadContext? loadedContext = null;
             try
             {
                 string dllFile = extensionMeta.file ?? $"{extensionName}.dll";
+                if (Path.GetFileName(dllFile) != dllFile || dllFile is "." or "..")
+                    throw new InvalidDataException("Extension metadata 'file' must be a file name within the extension directory.");
                 string dllPath = Path.Combine(API.OpenBot.GetRootDirectory(), "Extensions", extensionName, dllFile);
-                Type[] types = this.LoadExtensionTypes(dllPath: dllPath);
+                bool signatureValid = ExtensionSignatures.Verify(extensionMeta, dllPath, Path.Combine(API.OpenBot.GetRootDirectory(), "TrustedExtensionKeys"));
+                if (!signatureValid)
+                    this.Logger.Warn($"Extension {extensionName} has no valid signature from an installed trusted key.");
+                if (Context.MainPublicConfig?.Advanced.RequireSignedExtensions == true && !signatureValid)
+                    throw new CryptographicException("Extension signature is missing, invalid, or signed by an untrusted key.");
+                (Type[] types, ExtensionLoadContext loadContext) = this.LoadExtensionTypes(dllPath);
+                loadedContext = loadContext;
                 Extension? extension = null;
                 Logger logger = LoggingService.GetLogger(extensionName);
 
 
+                if (types.Length != 1)
+                    throw new InvalidDataException($"An extension assembly must contain exactly one concrete Extension type; found {types.Length}.");
                 foreach (Type type in types)
                 {
                     ExtensionContext extensionContext = new(
@@ -99,7 +120,9 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                         modules : this.Context.Modules,
                         meta : extensionMeta,
                         slashCommandsManagerFactory: context => new SlashCommandsManager(context),
-                        events : events
+                        events : events,
+                        health: DiagnosticsRegistry.Instance,
+                        metrics: DiagnosticsRegistry.Instance
                     );
                     try
                     {
@@ -123,20 +146,56 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                     try
                     {
                         await this.Register(extension, extensionMeta);
+                        bool isRegistered;
+                        lock (_extensionsLock) isRegistered = extensions.ContainsKey(extension.GetType());
+                        if (isRegistered)
+                            loadContexts[extension.GetType()] = loadContext;
+                        else
+                            loadContext.Unload();
                     }
                     catch
                     {
                         // Don't include the exception itself, already been logged in extensions.Register()
+                        extension.Context.ClearHealthChecks();
                         this.Logger.Error($"Failed to register extension {extensionName}, it will not be available.");
                         continue;
                     }
                 }
+                else
+                    loadContext.Unload();
             }
             catch (Exception ex)
             {
+                // A failed discovery or constructor must not pin the extension assembly.
+                loadedContext?.Unload();
                 this.Logger.Warn($"Failed to load extension {extensionName}: {ex}");
             }
         }
+    }
+
+    private static bool IsValidExtensionName(string name) =>
+        name.Length is > 0 and <= 15 && name is not "." and not ".."
+        && name.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
+
+    private bool IsApiCompatible(ExtensionMetadata metadata)
+    {
+        if (string.IsNullOrWhiteSpace(metadata.apiVersion))
+            return Context.MainPublicConfig?.Advanced.AllowUnversionedExtensions == true;
+        try
+        {
+            SemanticVersion current = APIDetails.ApiVersion;
+            SemanticVersion declared = new(metadata.apiVersion);
+            if (metadata.minApiVersion is not null || metadata.maxApiVersion is not null)
+            {
+                if (metadata.minApiVersion is not null && current < new SemanticVersion(metadata.minApiVersion)) return false;
+                if (metadata.maxApiVersion is not null && current > new SemanticVersion(metadata.maxApiVersion)) return false;
+                return true;
+            }
+            // Legacy metadata declares the version it was built against. Permit patch updates
+            // within the same major/minor ABI line, while respecting explicit ranges above.
+            return declared.Major == current.Major && declared.Minor == current.Minor;
+        }
+        catch (ArgumentException) { return false; }
     }
 
 
@@ -145,9 +204,9 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
     private async Task Register<T>(T extension, ExtensionMetadata metadata) where T : Extension
     {
         // Name length validation
-        if (extension.Name.Length > 15)
+        if (!IsValidExtensionName(extension.Name))
         {
-            throw new InvalidOperationException("Extension names cannot be longer than 15 characters!");
+            throw new InvalidOperationException("Extension names must be 1-15 ASCII letters, numbers, '-' or '_'.");
         }
 
         if (extension.Name.Equals(API.OpenBot.OpenBot_ModuleName, StringComparison.OrdinalIgnoreCase))
@@ -156,18 +215,19 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         }
 
         // Name taken validation
-        if (extensions.Values.ToList().Where(ext => ext.Name == extension.Name).ToArray().Length != 0
-            || extensions.ContainsKey(extension.GetType())
-            || extensions.ContainsValue(extension))
+        lock (_extensionsLock)
         {
-            this.Logger.Warn($"Extension {extension.Name} is already registered, skipping...");
-            return;
+            if (extensions.Values.Any(ext => ext.Name.Equals(extension.Name, StringComparison.OrdinalIgnoreCase))
+                || extensions.ContainsKey(extension.GetType()) || extensions.ContainsValue(extension))
+            {
+                this.Logger.Warn($"Extension {extension.Name} is already registered, skipping...");
+                return;
+            }
         }
 
         try
         {
             await extension.RegisterAsync();
-            events.RaiseExtensionStarted(extension);
         }
         catch (Exception ex)
         {
@@ -176,7 +236,13 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         }
 
         // Now register the extension
-        extensions.Add(extension.GetType(), extension);
+        lock (_extensionsLock)
+        {
+            if (extensions.ContainsKey(extension.GetType())
+                || extensions.Values.Any(existing => existing.Name.Equals(extension.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"Extension {extension.Name} was registered concurrently.");
+            extensions.Add(extension.GetType(), extension);
+        }
         //this.Logger.Info($"Registered extension {extension.Name}");
         
     }
@@ -187,7 +253,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
     /// <returns></returns>
     internal async Task StartAllExtensionsAsync()
     {
-        foreach (Extension extension in extensions.Values)
+        foreach (Extension extension in GetExtensions())
         {
             if (extension.Status == ExtensionStatus.Started)
             {
@@ -197,6 +263,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
             try
             {
                 await extension.StartAsync();
+                events.RaiseExtensionStarted(extension);
                 this.Logger.Info($"Started extension {extension.Name}");
             }
             catch (Exception ex)
@@ -212,7 +279,7 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
     /// <returns></returns>
     internal async Task StopAllExtensionsAsync()
     {
-        foreach (Extension extension in extensions.Values.Reverse())
+        foreach (Extension extension in GetExtensions().Reverse())
         {
             if (extension.Status != ExtensionStatus.Started)
             {
@@ -243,8 +310,6 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
             SearchOption.TopDirectoryOnly
         );
 
-        List<string> metaFiles = [];
-        List<string> dllFiles = [];
         List<ExtensionMetadata> metas = [];
 
         foreach (string directory in directories)
@@ -254,7 +319,6 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                 // Here, directory = "Extensions/possibleExtensionName"
                 string extensionName = Path.GetFileName(directory);
 
-                string requiredExtensionMetadataPath = Path.Combine(directory, "extension.json");
                 ExtensionMetadata? meta = GetExtensionMetadata(extensionName);
 
                 if (meta is null)
@@ -262,13 +326,16 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                     this.Logger.Warn($"Could not get metadata for extension {extensionName}, skipping...");
                     continue;
                 }
+                if (!string.Equals(meta.name, extensionName, StringComparison.OrdinalIgnoreCase))
+                {
+                    this.Logger.Warn($"Skipping extension folder '{extensionName}': metadata name '{meta.name}' does not match its directory.");
+                    continue;
+                }
 
                 string requiredExtensionDllPath = Path.Combine(directory, meta.file ?? $"{extensionName}.dll");
                 if (File.Exists(requiredExtensionDllPath))
                 {
                     metas.Add(meta);
-                    metaFiles.Add(requiredExtensionMetadataPath);
-                    dllFiles.Add(requiredExtensionDllPath);
                 }
                 else
                 {
@@ -284,11 +351,15 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
         return metas.ToArray();
     }
 
-    private Type[] LoadExtensionTypes(string dllPath)
+    private (Type[] Types, ExtensionLoadContext Context) LoadExtensionTypes(string dllPath)
     {
-        // TODO: AssemblyLoadContext.Default is temporary!!
-        System.Reflection.Assembly assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(dllPath);
-        Type[] unfilteredTypes = assembly.GetTypes();
+        var loadContext = new ExtensionLoadContext(dllPath);
+        System.Reflection.Assembly assembly;
+        try { assembly = loadContext.LoadFromAssemblyPath(dllPath); }
+        catch { loadContext.Unload(); throw; }
+        Type[] unfilteredTypes;
+        try { unfilteredTypes = assembly.GetTypes(); }
+        catch { loadContext.Unload(); throw; }
 
         IEnumerable<Type> filteredTypes = 
             from Type type in unfilteredTypes
@@ -297,7 +368,14 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
                 && type != typeof(Extension)
             select type;
 
-        return filteredTypes.ToArray();
+        return (filteredTypes.ToArray(), loadContext);
+    }
+
+    private void UnregisterAllExtensionCommands()
+    {
+        if (Context.Modules.GetOrNull<ISlashCommandsManagerModule>() is SlashCommandsManagerModule slashCommands)
+            foreach (Extension extension in GetExtensions())
+                slashCommands.UnregisterCommandsForOwner(extension);
     }
 
 
@@ -316,6 +394,8 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 
     public ExtensionMetadata? GetExtensionMetadata(string extensionName)
     {
+        if (!IsValidExtensionName(extensionName))
+            throw new ArgumentException("Extension name contains unsupported characters.", nameof(extensionName));
         try
         {
             string json = File.ReadAllText(Path.Combine(API.OpenBot.GetRootDirectory(), "Extensions", extensionName, "extension.json"));
@@ -333,20 +413,21 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 
     public IReadOnlyCollection<Extension> GetExtensions()
     {
-        return extensions.Values;
+        lock (_extensionsLock) return extensions.Values.ToArray();
     }
 
     public int GetExtensionsCount()
     {
-        return extensions.Distinct().Count();
+        lock (_extensionsLock) return extensions.Count;
     }
 
     public Extension? GetOrNull(string name)
     {
-        Extension[] matchedExtensions = 
-            (
+        Extension[] matchedExtensions;
+        lock (_extensionsLock)
+            matchedExtensions = (
                 from Extension extension in extensions.Values
-                where extension.Name == name
+                where extension.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
                 select extension
             ).ToArray();
 
@@ -365,17 +446,16 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 
     public T? GetOrNull<T>() where T : Extension
     {
-        return extensions.TryGetValue(typeof(T), out var extension)
-            ? extension as T
-            : null;
+        lock (_extensionsLock) return extensions.TryGetValue(typeof(T), out var extension) ? extension as T : null;
     }
 
     public Extension GetOrThrow(string name)
     {
-        Extension[] matchedExtensions = 
-            (
+        Extension[] matchedExtensions;
+        lock (_extensionsLock)
+            matchedExtensions = (
                 from Extension extension in extensions.Values
-                where extension.Name == name
+                where extension.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
                 select extension
             ).ToArray();
 
@@ -394,17 +474,19 @@ internal sealed class ExtensionsManagerModule : Module, IExtensionsManagerModule
 
     public T GetOrThrow<T>() where T : Extension
     {
-        extensions.TryGetValue(typeof(T), out var extension);
-        return extension as T ?? throw new InvalidOperationException("Failed to retrieve extension.");
+        lock (_extensionsLock)
+            return extensions.TryGetValue(typeof(T), out var extension) && extension is T typed
+                ? typed : throw new InvalidOperationException("Failed to retrieve extension.");
     }
 
     public bool IsRegistered<T>() where T : Extension
     {
-        return extensions.ContainsKey(typeof(T));
+        lock (_extensionsLock) return extensions.ContainsKey(typeof(T));
     }
 
     public bool IsStarted<T>() where T : Extension
     {
-        return extensions.ContainsKey(typeof(T)) && extensions[typeof(T)].Status == ExtensionStatus.Started;
+        lock (_extensionsLock) return extensions.TryGetValue(typeof(T), out Extension? extension) && extension.Status == ExtensionStatus.Started;
     }
+
 }

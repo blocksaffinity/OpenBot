@@ -56,6 +56,7 @@ public abstract class Extension
     internal async Task StopAsync()
     {
         await OnStopAsync();
+        Context.ClearHealthChecks();
         Status = ExtensionStatus.Registered;
     }
 

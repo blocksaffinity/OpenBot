@@ -1,185 +1,145 @@
 using YamlDotNet.Serialization;
-using OpenBot.API.Modules;
 using OpenBot.API;
-using OpenBot.Utils;
-using YamlDotNet.Core;
+using OpenBot.API.ConfigurationClasses;
+using OpenBot.API.Modules;
 using OpenBot.Exceptions;
-using OpenBot.API.Events;
+using YamlDotNet.Core;
 
 namespace OpenBot.Modules;
 
 internal sealed class ConfigurationModule : Module, IConfigurationModule
 {
-    private readonly Dictionary<string, object> configurationCache = [];
-    private readonly ISerializer serializer;
-    private readonly IDeserializer deserializer;
+    private readonly Dictionary<string, object> configurationCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _configurationLock = new();
+    private readonly ISerializer serializer = new SerializerBuilder().Build();
+    private readonly IDeserializer deserializer = new DeserializerBuilder().Build();
 
-    internal ConfigurationModule(ModuleContext context)
-        : base(context)
+    internal ConfigurationModule(ModuleContext context) : base(context) { }
+
+    void IConfigurationModule.ClearConfig(string moduleName)
     {
-        serializer = new SerializerBuilder().Build();
-        deserializer = new DeserializerBuilder().Build();
+        lock (_configurationLock) configurationCache.Remove(moduleName);
     }
 
-    /// <summary>
-    /// Retrieves the configuration path of the provided module
-    /// </summary>
-    /// <param name="moduleName">The name of the module</param>
-    /// <returns>The full path to the configuration file for the module</returns>
     private string GetConfigPath(string moduleName)
     {
-        string botRootPath = API.OpenBot.GetRootDirectory();
+        string root = API.OpenBot.GetRootDirectory();
+        if (moduleName.Equals(API.OpenBot.OpenBot_ModuleName, StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(root, "config.yml");
+        bool isModule = Context.Modules.GetOrNull_IncPrivate(moduleName) is Module
+            || moduleName is "Configuration" or "Authentication" or "Discord" or "SlashCommands" or "Extensions" or "CCommandHandler";
+        return Path.Combine(root, isModule ? "ModuleConfig" : "ExtensionConfig", moduleName, "config.yml");
+    }
 
-        if (moduleName.Equals(API.OpenBot.OpenBot_ModuleName))
+    public T GetConfig<T>(string moduleName) where T : class, new()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
+        lock (_configurationLock)
         {
-            // Special module, not actually a registered module, it gets the special <root>/config.yml path
-            return Path.GetFullPath(Path.Combine(botRootPath, "config.yml"));
-        }
-
-        bool isModule = this.Context.Modules.GetOrNull_IncPrivate(moduleName) is Module;
-
-        // make sure its a module and not an extension
-        if (isModule)
-        {
-            return Path.GetFullPath(Path.Combine(botRootPath, "ModuleConfig", moduleName, "config.yml"));
-        }
-        else
-        {
-            return Path.GetFullPath(Path.Combine(botRootPath, "ExtensionConfig", moduleName, "config.yml"));
+            if (configurationCache.TryGetValue(moduleName, out object? cached))
+                return cached as T ?? throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'.");
+            T config = LoadConfig<T>(moduleName, GetConfigPath(moduleName));
+            configurationCache.Add(moduleName, config);
+            return config;
         }
     }
 
-    /// <summary>
-    /// Retrieves the configuration associated with a module.
-    /// </summary>
-    /// <typeparam name="T">The expected configuration type</typeparam>
-    /// <param name="moduleName">The name of the module requesting its configuration</param>
-    /// <returns>The module's configuration instance</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the module already has a configuration registered with a different type</exception>
-    /// <exception cref="ConfigurationException">Thrown when the module's configuration file cannot be deserialized</exception>
-    public T GetConfig<T>(string moduleName) where T : class, new()
+    public void SaveConfig<T>(string moduleName, T config) where T : class
     {
-        if (configurationCache.TryGetValue(moduleName, out var cachedConfig))
+        ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
+        ArgumentNullException.ThrowIfNull(config);
+        lock (_configurationLock)
         {
-            // It's in cache
-
-            if (cachedConfig is T validTypeConfig)
-            {
-                // Return cached config
-                return validTypeConfig;
-            }
-            // the cached config is of the WRONG type.
-            throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'");
+            if (configurationCache.TryGetValue(moduleName, out object? cached) && cached is not T)
+                throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'.");
+            Validate(moduleName, config);
+            WriteConfig(GetConfigPath(moduleName), config, config is IConfigurationMigratable migratable ? migratable.ConfigurationVersion : 0);
+            configurationCache[moduleName] = config;
         }
+    }
 
-        // It's not in cache
+    public void ReloadConfig<T>(string moduleName) where T : class, new()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
+        lock (_configurationLock)
+        {
+            if (configurationCache.TryGetValue(moduleName, out object? cached) && cached is not T)
+                throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'.");
+            configurationCache[moduleName] = LoadConfig<T>(moduleName, GetConfigPath(moduleName));
+        }
+    }
 
-        string yamlPath = GetConfigPath(moduleName);
+    private T LoadConfig<T>(string moduleName, string path) where T : class, new()
+    {
+        if (!File.Exists(path))
+        {
+            T defaults = new();
+            Validate(moduleName, defaults);
+            WriteConfig(path, defaults, defaults is IConfigurationMigratable migration ? migration.ConfigurationVersion : 0);
+            return defaults;
+        }
 
         T config;
-
-        if (!File.Exists(yamlPath))
+        try
         {
-            // Save default config to yaml
-            config = new T();
-            FileUtils.EnsureDirectoryExists(Path.GetDirectoryName(yamlPath));
-            File.WriteAllText(yamlPath, serializer.Serialize(config));
+            config = deserializer.Deserialize<T>(File.ReadAllText(path))
+                ?? throw new ConfigurationException(moduleName, $"Failed to deserialize {Path.GetFileName(path)}.");
         }
-        else
+        catch (YamlException ex)
         {
-            string contents = File.ReadAllText(yamlPath);
-            // Deserialize file contents into config variable
-            try
-            {
-                config = deserializer.Deserialize<T>(contents) ?? throw new ConfigurationException(moduleName, $"Failed to deserialize {Path.GetFileName(yamlPath)}, please check your configuration.");
-            }
-            catch (YamlException ex)
-            {
-                throw new ConfigurationException(moduleName, $"Failed to deserialize {Path.GetFileName(yamlPath)}, please check your configuration", ex);
-            }
+            throw new ConfigurationException(moduleName, $"Failed to deserialize {Path.GetFileName(path)}, please check your configuration.", ex);
         }
 
-        configurationCache.Add(moduleName, config);
-
+        if (config is IConfigurationMigratable migratable)
+        {
+            int storedVersion = ReadSchemaVersion(path);
+            if (storedVersion > migratable.ConfigurationVersion)
+                throw new ConfigurationException(moduleName, $"Configuration version {storedVersion} is newer than supported version {migratable.ConfigurationVersion}.");
+            if (storedVersion < migratable.ConfigurationVersion)
+            {
+                object migrated = migratable.MigrateFrom(storedVersion, config)
+                    ?? throw new ConfigurationException(moduleName, "Configuration migration returned null.");
+                config = migrated as T ?? throw new ConfigurationException(moduleName, "Configuration migration returned an incompatible type.");
+                WriteConfig(path, config, migratable.ConfigurationVersion);
+            }
+        }
+        Validate(moduleName, config);
         return config;
     }
 
-    /// <summary>
-    /// Saves the provided configuration to the disk and updates the internal cache.
-    /// </summary>
-    /// <typeparam name="T">The type of the config</typeparam>
-    /// <param name="moduleName">The name of the module the configuration is associated with</param>
-    /// <param name="config">The configuration itself</param>
-    /// <exception cref="InvalidOperationException">Thrown when the module already has a configuration registered with a different type</exception>
-    /// /// <exception cref="ConfigurationException">Thrown when the module's configuration file cannot be deserialized</exception>
-    public void SaveConfig<T>(string moduleName, T config) where T : class
+    private void Validate<T>(string moduleName, T config)
     {
-        if (configurationCache.ContainsKey(moduleName))
-        {
-            if (configurationCache[moduleName] is not T)
-            {
-                throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'");
-            }
-
-            // Update cache
-            configurationCache[moduleName] = config;
-        }
-        else
-        {
-            // Add to cache
-            configurationCache.Add(moduleName, config);
-        }
-
-        string configPath = GetConfigPath(moduleName);
-        FileUtils.EnsureDirectoryExists(Path.GetDirectoryName(configPath));
-        File.WriteAllText(configPath, serializer.Serialize(config));
+        if (config is not IConfigurationValidator validator) return;
+        string[] errors = validator.ValidateConfiguration().Where(error => !string.IsNullOrWhiteSpace(error)).ToArray();
+        if (errors.Length > 0) throw new ConfigurationException(moduleName, "Configuration validation failed: " + string.Join("; ", errors));
     }
 
-    /// <summary>
-    /// Reloads the configuration in memory with the one from the disk.
-    /// </summary>
-    /// <typeparam name="T">The type of configuration</typeparam>
-    /// <param name="moduleName">The name of the module</param>
-    /// <exception cref="InvalidOperationException">Thrown when the module already has a configuration registered with a different type</exception>
-    public void ReloadConfig<T>(string moduleName) where T : class, new()
+    private static int ReadSchemaVersion(string path)
     {
-        string yamlPath = GetConfigPath(moduleName);
-        
-        if (configurationCache.TryGetValue(moduleName, out var cachedConfig))
+        string sidecar = path + ".schema";
+        if (!File.Exists(sidecar)) return 0;
+        return int.TryParse(File.ReadAllText(sidecar).Trim(), out int version) && version >= 0
+            ? version : throw new InvalidDataException($"Invalid configuration schema version file: {sidecar}");
+    }
+
+    private void WriteConfig<T>(string path, T config, int schemaVersion)
+    {
+        WriteAtomically(path, serializer.Serialize(config));
+        WriteAtomically(path + ".schema", schemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static void WriteAtomically(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            // Configuration is cached
-
-            if (cachedConfig is not T)
-            {
-                // Different type
-                throw new InvalidOperationException($"Configuration for '{moduleName}' is already loaded with a different type. Expected '{typeof(T)}'");
-            }
+            File.WriteAllText(temporaryPath, content, new System.Text.UTF8Encoding(false));
+            File.Move(temporaryPath, path, overwrite: true);
         }
-
-        T config;
-
-        if (!File.Exists(yamlPath))
+        finally
         {
-            // Save default config to yaml
-            config = new T();
-            FileUtils.EnsureDirectoryExists(Path.GetDirectoryName(yamlPath));
-            File.WriteAllText(yamlPath, serializer.Serialize(config));
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
         }
-        else
-        {
-            string contents = File.ReadAllText(yamlPath);
-            // Deserialize file contents into config variable
-            try
-            {
-                config = deserializer.Deserialize<T>(contents) ?? throw new ConfigurationException(moduleName, $"Failed to deserialize {Path.GetFileName(yamlPath)}, please check your configuration.");
-            }
-            catch (YamlException ex)
-            {
-                throw new ConfigurationException(moduleName, $"Failed to deserialize {yamlPath}, please check your configuration", ex);
-            }
-        }
-
-        configurationCache.Remove(moduleName);
-        configurationCache.Add(moduleName, config);
     }
 }

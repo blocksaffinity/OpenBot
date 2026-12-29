@@ -57,7 +57,6 @@ internal sealed class ModuleManager : IModuleManager
         try
         {
             await module.RegisterAsync();
-            events.RaiseModuleStarted(module);
         }
         catch (Exception ex)
         {
@@ -100,6 +99,7 @@ internal sealed class ModuleManager : IModuleManager
             try
             {
                 await module.StartAsync();
+                events.RaiseModuleStarted(module);
                 this.logger.Info($"Started module {module.Name}");
             }
             catch (Exception ex)
@@ -178,7 +178,7 @@ internal sealed class ModuleManager : IModuleManager
 
     public int GetModulesCount()
     {
-        return publicModules.Distinct().Count();
+        return publicModules.Values.Distinct().Count();
     }
 
     public IModule? GetOrNull(string name)
@@ -186,7 +186,7 @@ internal sealed class ModuleManager : IModuleManager
         IModule[] matchedModules = 
             (
                 from IModule module in publicModules.Values
-                where module.Name == name
+                where module.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
                 select module
             ).ToArray();
 
@@ -215,7 +215,7 @@ internal sealed class ModuleManager : IModuleManager
         IModule[] matchedModules = 
             (
                 from IModule module in publicModules.Values
-                where module.Name == name
+                where module.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
                 select module
             ).ToArray();
 

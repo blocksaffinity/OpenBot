@@ -4,7 +4,7 @@ public sealed class SlashCommand
 {
     /// <summary>
     /// [0.3.0-beta]<br/>
-    /// The name of the slash command (/<name>). Cannot contain spaces.<br/>
+    /// The name of the slash command (the command name). Cannot contain spaces.<br/>
     /// </summary>
     public string Name { get; }
 
@@ -26,12 +26,24 @@ public sealed class SlashCommand
     /// The parameters this command accepts.
     /// </summary>
     public IReadOnlyCollection<SlashCommandParameter> Parameters { get; }
+    /// <summary>Minimum delay between uses by the same user. Zero disables command-level limiting.</summary>
+    public TimeSpan UserCooldown { get; }
+    /// <summary>Optional asynchronous authorization check. Returning false blocks the handler.</summary>
+    public Func<SlashCommandContext, Task<bool>>? AuthorizationCheck { get; }
     
-    public SlashCommand(string name, string description, Func<SlashCommandContext, Task> handler, IReadOnlyCollection<SlashCommandParameter>? parameters = null)
+    public SlashCommand(string name, string description, Func<SlashCommandContext, Task> handler,
+        IReadOnlyCollection<SlashCommandParameter>? parameters = null, TimeSpan? userCooldown = null,
+        Func<SlashCommandContext, Task<bool>>? authorizationCheck = null)
     {
-        Name = name.ToLower();
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        ArgumentNullException.ThrowIfNull(handler);
+        Name = name.ToLowerInvariant();
         Description = description;
         Handler = handler;
         Parameters = parameters ?? [];
+        UserCooldown = userCooldown ?? TimeSpan.Zero;
+        if (UserCooldown < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(userCooldown));
+        AuthorizationCheck = authorizationCheck;
     }
 }

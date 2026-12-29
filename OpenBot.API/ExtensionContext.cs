@@ -3,6 +3,7 @@ using OpenBot.API.Events;
 using OpenBot.API.Extensions;
 using OpenBot.API.Modules;
 using OpenBot.API.ConfigurationClasses;
+using OpenBot.API.Diagnostics;
 
 namespace OpenBot.API;
 
@@ -81,6 +82,8 @@ public sealed class ExtensionContext
     /// OpenBot's main public configuration.
     /// </summary>
     public PublicConfig MainPublicConfig { get; }
+    public IHealthRegistry Health { get; }
+    public IMetricsRegistry Metrics { get; }
 
 
 
@@ -142,13 +145,17 @@ public sealed class ExtensionContext
         IModuleManager modules,
         ExtensionMetadata meta,
         Func<ExtensionContext, ISlashCommandsManager> slashCommandsManagerFactory,
-        IOpenBotEvents events)
+        IOpenBotEvents events,
+        IHealthRegistry health,
+        IMetricsRegistry metrics)
     {
         Name = name;
         Logger = logger;
         Modules = modules;
         Metadata = meta;
         Events = events;
+        Health = new ScopedHealthRegistry(name, health);
+        Metrics = new ScopedMetricsRegistry(name, metrics);
 
         // If any module is not registered upon the construction of ExtensionContext, the class will not contruct,
         // and therefore the extension will not load.
@@ -161,5 +168,55 @@ public sealed class ExtensionContext
         
 
         MainPublicConfig = ConfigurationModule.GetConfig<PublicConfig>(OpenBot.OpenBot_ModuleName);
+    }
+
+    internal void ClearHealthChecks()
+    {
+        if (Health is ScopedHealthRegistry scoped) scoped.Clear();
+    }
+
+    private sealed class ScopedHealthRegistry(string owner, IHealthRegistry inner) : IHealthRegistry
+    {
+        private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _sync = new();
+        public void Register(IHealthCheck check)
+        {
+            string name = $"{owner}.{check.Name}";
+            var scoped = new ScopedCheck(name, check);
+            inner.Register(scoped);
+            lock (_sync) _names.Add(name);
+        }
+        public bool Unregister(string name)
+        {
+            string scopedName = $"{owner}.{name}";
+            lock (_sync) _names.Remove(scopedName);
+            return inner.Unregister(scopedName);
+        }
+        public IReadOnlyCollection<IHealthCheck> GetChecks() => inner.GetChecks().Where(check => check.Name.StartsWith(owner + ".", StringComparison.OrdinalIgnoreCase)).ToArray();
+        internal void Clear()
+        {
+            string[] names;
+            lock (_sync) { names = _names.ToArray(); _names.Clear(); }
+            foreach (string name in names) inner.Unregister(name);
+        }
+        private sealed class ScopedCheck(string name, IHealthCheck innerCheck) : IHealthCheck
+        {
+            public string Name => name;
+            public async ValueTask<HealthCheckResult> CheckAsync(CancellationToken cancellationToken = default)
+            {
+                HealthCheckResult result = await innerCheck.CheckAsync(cancellationToken);
+                return result with { Name = name };
+            }
+        }
+    }
+
+    private sealed class ScopedMetricsRegistry(string owner, IMetricsRegistry inner) : IMetricsRegistry
+    {
+        private string Prefix(string name) => $"extension.{owner}.{name}";
+        public void IncrementCounter(string name, long amount = 1) => inner.IncrementCounter(Prefix(name), amount);
+        public void SetGauge(string name, double value) => inner.SetGauge(Prefix(name), value);
+        public IReadOnlyDictionary<string, double> Snapshot() => inner.Snapshot()
+            .Where(pair => pair.Key.StartsWith($"extension.{owner}.", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 }
